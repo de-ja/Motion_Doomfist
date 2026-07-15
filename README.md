@@ -10,4 +10,8 @@ This is an embedded project aimed to build a motion controller for Doomfist in O
 
 ## Firmware
 
-Early board sanity checks are under [`firmware/tests`](firmware/tests). Application firmware will be organized by deployable target as the project progresses.
+- [Left-arm node](firmware/left-arm)
+- [Right-arm node](firmware/right-arm)
+- [Board sanity tests](firmware/tests)
+
+Additional application firmware will be organized by deployable target as the project progresses.
