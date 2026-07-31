@@ -40,7 +40,9 @@ Before developing the movement controls:
 1. Power the ESP32-C3 from USB and verify 3.3 V between the GY-9250 `VCC` and
    `GND` pins.
 2. Scan the I2C bus and confirm a device responds at address `0x68`.
-3. Read MPU-9250 register `WHO_AM_I` (`0x75`) and confirm it returns `0x71`.
+3. Read register `WHO_AM_I` (`0x75`) and confirm it returns `0x70` for an
+   MPU-6500-compatible device or `0x71` for an MPU-9250. The torso's six-axis
+   accelerometer/gyroscope firmware supports both identities.
 4. Stream raw accelerometer and gyroscope values while moving the board by hand.
 5. Only attach the battery/boost supply after the USB-powered setup is stable.
 
@@ -65,30 +67,31 @@ not infer an axis direction from the connector position. If the breakout has no
 axis markings, determine the directions with the orientation test below before
 finalizing the mount.
 
-## Project torso coordinate frame
+## Torso coordinate frame
 
-Firmware and transmitted packets use one body-relative, right-handed coordinate
-frame regardless of how the breakout is rotated:
+Firmware and transmitted packets use this body-relative, right-handed
+coordinate frame:
 
-- **+X:** Forward, perpendicular to the chest and away from the body.
-- **+Y:** Horizontally toward the wearer's left.
-- **+Z:** Vertically upward, toward the head.
+- **+X:** Vertically upward, toward the head.
+- **+Y:** Horizontally toward the wearer's right.
+- **+Z:** Forward, perpendicular to the chest and away from the body.
 
 ```text
-                         +Z (up, toward head)
+                         +X (up, toward head)
                           ^
                           |
-                   [ torso IMU ] ----> +Y (wearer's left)
+                   [ torso IMU ] ----> +Y (wearer's right)
                          /
-                        / +X (forward, away from chest)
+                        / +Z (forward, away from chest)
 ```
 
-With the preferred physical mounting above, the initial firmware transform is:
+With the preferred physical mounting above, the sensor and torso frames align,
+so the firmware transform is the identity transform:
 
 ```text
-project +X =  physical +Z
-project +Y = -physical +Y
-project +Z =  physical +X
+torso +X = physical +X
+torso +Y = physical +Y
+torso +Z = physical +Z
 ```
 
 Apply the same transform to accelerometer and gyroscope samples before angle
@@ -98,11 +101,11 @@ estimation or packet transmission.
 
 | Torso motion | Main rotation axis | Output |
 | --- | --- | --- |
-| Lean forward | Project Y | Hold `W` |
-| Lean backward | Project Y | Hold `S` |
-| Lean left | Project X | Hold `A` |
-| Lean right | Project X | Hold `D` |
-| Turn around the vertical axis | Project Z | Ignore |
+| Lean forward | Torso Y | Hold `W` |
+| Lean backward | Torso Y | Hold `S` |
+| Lean left | Torso Z | Hold `A` |
+| Lean right | Torso Z | Hold `D` |
+| Turn around the vertical axis | Torso X | Ignore |
 
 The table identifies the dominant axis, not the raw numeric sign. Confirm each
 sign on the worn hardware before enabling keyboard output.
@@ -111,24 +114,25 @@ sign on the worn hardware before enabling keyboard output.
 
 1. Wear the mount, stand upright, and record several seconds of stationary raw
    accelerometer and gyroscope data.
-2. Lean forward and backward. Project-Y gyroscope motion should dominate, and
+2. Lean forward and backward. Torso-Y gyroscope motion should dominate, and
    the estimated pitch sign should reverse between the two directions.
-3. Lean left and right. Project-X gyroscope motion should dominate, and the
+3. Lean left and right. Torso-Z gyroscope motion should dominate, and the
    estimated roll sign should reverse between the two directions.
-4. Turn left and right without leaning. Project-Z gyroscope motion should
+4. Turn left and right without leaning. Torso-X gyroscope motion should
    dominate and must not generate W/A/S/D.
-5. If any result differs, change the physical-to-project axis swap/signs in
+5. If any result differs, change the physical-to-torso axis swap/signs in
    firmware and record the verified transform below. Do not compensate by
    reversing W/A/S/D at several unrelated points in the pipeline.
 
-### Verified torso transform
+### Configured torso transform
 
-To be completed after testing the mounted breakout:
+Verify this identity transform on the mounted breakout before enabling keyboard
+output:
 
 ```text
-project +X = TBD physical axis/sign
-project +Y = TBD physical axis/sign
-project +Z = TBD physical axis/sign
+torso +X = physical +X
+torso +Y = physical +Y
+torso +Z = physical +Z
 ```
 
 ## Drift-resistant angle estimation
@@ -158,7 +162,7 @@ an explicit action or a carefully validated stationary-neutral detector.
 
 - Initialize and validate the MPU-9250 over I2C.
 - Calibrate gyroscope bias and the upright neutral orientation.
-- Transform physical sensor axes into the project torso frame.
+- Transform physical sensor axes into the torso frame.
 - Estimate drift-resistant pitch and roll.
 - Apply thresholds, hysteresis, and time qualification to produce W/A/S/D state.
 - Timestamp and transmit torso packets through ESP-NOW.

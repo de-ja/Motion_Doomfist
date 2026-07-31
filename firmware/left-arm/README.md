@@ -1,5 +1,60 @@
 # Left-Arm Node
 
+## ICM-42688-P SPI wiring
+
+This node targets the current 7+3-pin vendor breakout shown in
+`vendor/ICM42688/SCH42688new.pdf`. Its seven-pin `H3` header connects as
+follows:
+
+| `H3` pin | ICM-42688-P label | ESP32-C3 SuperMini | Purpose |
+| --- | --- | --- | --- |
+| 1 | `VCC` | `3.3` | Module power |
+| 2 | `GND` | `G` | Common ground |
+| 3 | `SA0/MISO` | `GPIO5` | SPI controller input |
+| 4 | `SDA/MOSI` | `GPIO6` | SPI controller output |
+| 5 | `SCL/SCLK` | `GPIO4` | SPI clock |
+| 6 | `CS` | `GPIO7` | Active-low chip select |
+| 7 | `INT1` | `GPIO10` (optional) | Future data-ready interrupt |
+
+The separate three-pin `H2` header is:
+
+| `H2` pin | Label | Bring-up connection |
+| --- | --- | --- |
+| 1 | `3V3` | Leave disconnected |
+| 2 | `GND` | Leave disconnected; `H3-2` already supplies ground |
+| 3 | `INT2` | Leave disconnected |
+
+Do not connect `H2-1` while powering the module through `H3-1 VCC`. The
+vendor module specification permits 3.3--5 V at `VCC`, but this project uses
+the ESP32's 3.3 V rail so that all power and logic remain at 3.3 V. Never
+connect the sensor signals to 5 V logic. The older one-piece eight-pin board
+shown elsewhere in the vendor folder is not the revision used here.
+
+The bring-up sketch uses SPI mode 3 at 4 MHz. Keep the four SPI signal wires
+short and run a ground wire beside them when possible. The ICM-42688-P itself
+supports up to 24 MHz, but 4 MHz is ample for the initial 200 Hz data stream
+and is more forgiving of breadboard wiring.
+
+### Bring-up sketch
+
+Open and upload
+[`icm42688_spi_test.ino`](icm42688_spi_test/icm42688_spi_test.ino) with the
+Arduino IDE using the `ESP32C3 Dev Module` target. Enable **USB CDC On Boot**,
+then open the serial monitor at 460800 baud. A successful start reports
+`WHO_AM_I = 0x47` and emits CSV samples in physical sensor axes.
+
+The same sketch can be built from the repository root with:
+
+```sh
+platformio run -d firmware/left-arm/icm42688_spi_test
+```
+
+The sketch intentionally polls the sensor's data-ready status, so `INT1` may
+be left disconnected during bring-up. It configures both sensing blocks for
+200 Hz low-noise operation, the accelerometer for +/-4 g, and the gyroscope
+for +/-1000 degrees/second. Axis conversion into the project frame must wait
+until the board's physical mounting direction is verified as described below.
+
 ## IMU placement and orientation
 
 Mount the ICM-42688-P rigidly on the dorsal (top) side of the left forearm, approximately halfway between the wrist and elbow. A position around 50–65% of the distance from the wrist toward the elbow is the initial target. Avoid mounting directly over a large muscle belly, and ensure the sensor cannot slide or rotate during fast movement.
