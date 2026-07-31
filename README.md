@@ -12,6 +12,7 @@ This is an embedded project aimed to build a motion controller for Doomfist in O
 
 - [Left-arm node](firmware/left-arm)
 - [Right-arm node](firmware/right-arm)
+- [STM32 HID bridge](firmware/doomfist_hid_bridge)
 - [Board sanity tests](firmware/tests)
 
 Additional application firmware will be organized by deployable target as the project progresses.
