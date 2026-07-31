@@ -35,25 +35,26 @@ short and run a ground wire beside them when possible. The ICM-42688-P itself
 supports up to 24 MHz, but 4 MHz is ample for the initial 200 Hz data stream
 and is more forgiving of breadboard wiring.
 
-### Bring-up sketch
+### Firmware and status
 
-Open and upload
-[`icm42688_spi_test.ino`](icm42688_spi_test/icm42688_spi_test.ino) with the
-Arduino IDE using the `ESP32C3 Dev Module` target. Enable **USB CDC On Boot**,
-then open the serial monitor at 460800 baud. A successful start reports
-`WHO_AM_I = 0x47` and emits CSV samples in physical sensor axes.
-
-The same sketch can be built from the repository root with:
+Build the PlatformIO firmware from the repository root with:
 
 ```sh
-platformio run -d firmware/left-arm/icm42688_spi_test
+platformio run -d firmware/doomfist_left
 ```
 
-The sketch intentionally polls the sensor's data-ready status, so `INT1` may
-be left disconnected during bring-up. It configures both sensing blocks for
-200 Hz low-noise operation, the accelerometer for +/-4 g, and the gyroscope
-for +/-1000 degrees/second. Axis conversion into the project frame must wait
-until the board's physical mounting direction is verified as described below.
+Open the serial monitor at 460800 baud. A successful start reports
+`WHO_AM_I = 0x47`, completes stationary gyroscope calibration, and then prints
+IMU health samples at 10 Hz plus one radio submission summary each second.
+Every 200 Hz sensor sample is still offered to ESP-NOW; serial output is only
+the slower diagnostic view.
+
+The firmware polls the sensor's data-ready status, so `INT1` may remain
+disconnected. It configures both sensing blocks for 200 Hz low-noise operation,
+the accelerometer for +/-4 g, and the gyroscope for +/-1000 degrees/second.
+The firmware currently uses a broadcast peer. Copy the desk receiver's startup
+`station_mac` into `src/main.cpp` to switch the final link to acknowledged
+unicast. Do not use the receiver's `source` field: that is this arm's MAC.
 
 ## IMU placement and orientation
 

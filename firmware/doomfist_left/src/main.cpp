@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <SPI.h>
+#include <WiFi.h>
 
+#include "DoomfistRadioConfig.h"
 #include "EspNowTransmitter.h"
 #include "GyroProcessor.h"
 #include "Icm42688.h"
@@ -15,19 +17,21 @@ constexpr Icm42688Pins kImuPins = {
 };
 constexpr uint32_t kSpiFrequencyHz = 4000000;
 
-// Placeholder only. Replace peerMac with the receiver ESP32-C3 station MAC,
-// choose the shared radio channel, and set enabled=true after the receiver is
-// implemented. nodeId=1 identifies the left-arm stream.
+// Keep the peer in broadcast mode until the desk receiver's station_mac is
+// copied here. The MAC shown as "source" by the receiver belongs to this arm.
 constexpr EspNowConfig kEspNowConfig = {
-    false,
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-    0,
-    1,
+    true,
+    {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF},
+    kDoomfistEspNowChannel,
+    static_cast<uint8_t>(MotionNodeId::LeftArm),
 };
 
 Icm42688 imu(SPI, kImuPins, kSpiFrequencyHz);
 GyroProcessor gyroProcessor;
 EspNowTransmitter espNow;
+uint32_t lastSamplePrintMs = 0;
+uint32_t lastRadioStatsMs = 0;
+uint32_t previousAcceptedCount = 0;
 
 [[noreturn]] void stopWithImuError() {
   Serial.printf("# ERROR: expected WHO_AM_I 0x47, received 0x%02X\n",
@@ -69,7 +73,10 @@ void setup() {
   gyroProcessor.calibrate(imu, Serial);
 
   espNow.begin(kEspNowConfig);
-  Serial.printf("# ESP-NOW: %s\n", espNow.status());
+  const String localMac = WiFi.macAddress();
+  Serial.printf(
+      "# ESP-NOW: %s channel=%u local_mac=%s peer=broadcast\n",
+      espNow.status(), kDoomfistEspNowChannel, localMac.c_str());
   Serial.println(
       "timestamp_us,physical_ax_g,physical_ay_g,physical_az_g,"
       "calibrated_filtered_gx_dps,calibrated_filtered_gy_dps,"
@@ -92,5 +99,22 @@ void loop() {
   if (espNow.ready()) {
     espNow.send(sample);
   }
-  printSample(sample);
+
+  const uint32_t nowMs = millis();
+  if (nowMs - lastSamplePrintMs >= 100) {
+    lastSamplePrintMs = nowMs;
+    printSample(sample);
+  }
+  if (nowMs - lastRadioStatsMs >= 1000) {
+    const uint32_t acceptedThisSecond =
+        espNow.sendAccepted() - previousAcceptedCount;
+    previousAcceptedCount = espNow.sendAccepted();
+    lastRadioStatsMs = nowMs;
+    Serial.printf(
+        "# TX: accepted_per_second=%lu attempts=%lu accepted=%lu rejected=%lu\n",
+        static_cast<unsigned long>(acceptedThisSecond),
+        static_cast<unsigned long>(espNow.sendAttempts()),
+        static_cast<unsigned long>(espNow.sendAccepted()),
+        static_cast<unsigned long>(espNow.sendRejected()));
+  }
 }

@@ -10,10 +10,6 @@
 
 namespace {
 
-constexpr uint16_t kPacketMagic = 0xD00F;
-constexpr uint8_t kPacketVersion = 1;
-constexpr uint16_t kFlagGyroCalibratedAndFiltered = 1U << 0;
-
 bool isZeroMac(const uint8_t* mac) {
   for (size_t index = 0; index < 6; ++index) {
     if (mac[index] != 0) {
@@ -83,12 +79,19 @@ bool EspNowTransmitter::send(const ImuSample& sample) {
   if (!ready_) {
     return false;
   }
-
+  ++sendAttempts_;
   const MotionPacketV1 packet =
       makePacket(sample, config_.nodeId, nextSequence_++);
-  return esp_now_send(config_.peerMac,
-                      reinterpret_cast<const uint8_t*>(&packet),
-                      sizeof(packet)) == ESP_OK;
+  const bool accepted =
+      esp_now_send(config_.peerMac,
+                   reinterpret_cast<const uint8_t*>(&packet),
+                   sizeof(packet)) == ESP_OK;
+  if (accepted) {
+    ++sendAccepted_;
+  } else {
+    ++sendRejected_;
+  }
+  return accepted;
 }
 
 bool EspNowTransmitter::ready() const {
@@ -99,12 +102,24 @@ const char* EspNowTransmitter::status() const {
   return status_;
 }
 
+uint32_t EspNowTransmitter::sendAttempts() const {
+  return sendAttempts_;
+}
+
+uint32_t EspNowTransmitter::sendAccepted() const {
+  return sendAccepted_;
+}
+
+uint32_t EspNowTransmitter::sendRejected() const {
+  return sendRejected_;
+}
+
 MotionPacketV1 EspNowTransmitter::makePacket(const ImuSample& sample,
                                              uint8_t nodeId,
                                              uint32_t sequence) {
   MotionPacketV1 packet = {};
-  packet.magic = kPacketMagic;
-  packet.version = kPacketVersion;
+  packet.magic = kMotionPacketMagic;
+  packet.version = kMotionPacketVersion;
   packet.nodeId = nodeId;
   packet.sequence = sequence;
   packet.timestampUs = sample.timestampUs;
@@ -115,6 +130,6 @@ MotionPacketV1 EspNowTransmitter::makePacket(const ImuSample& sample,
   packet.gyroCentiDps[1] = scaleToInt16(sample.gyroYDps, 100.0f);
   packet.gyroCentiDps[2] = scaleToInt16(sample.gyroZDps, 100.0f);
   packet.temperatureCentiC = scaleToInt16(sample.temperatureC, 100.0f);
-  packet.flags = kFlagGyroCalibratedAndFiltered;
+  packet.flags = kMotionFlagGyroCalibratedAndFiltered;
   return packet;
 }

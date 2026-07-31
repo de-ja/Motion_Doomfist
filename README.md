@@ -10,8 +10,9 @@ This is an embedded project aimed to build a motion controller for Doomfist in O
 
 ## Firmware
 
-- [Left-arm node](firmware/left-arm)
-- [Right-arm node](firmware/right-arm)
+- [Left-arm node](firmware/doomfist_left)
+- [Torso node](firmware/doomfist_torso)
+- [ESP-NOW desk receiver](firmware/doomfist_hid_receiver)
 - [STM32 HID bridge](firmware/doomfist_hid_bridge)
 - [Board sanity tests](firmware/tests)
 
