@@ -1,0 +1,120 @@
+#include "EspNowTransmitter.h"
+
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace {
+
+constexpr uint16_t kPacketMagic = 0xD00F;
+constexpr uint8_t kPacketVersion = 1;
+constexpr uint16_t kFlagGyroCalibratedAndFiltered = 1U << 0;
+
+bool isZeroMac(const uint8_t* mac) {
+  for (size_t index = 0; index < 6; ++index) {
+    if (mac[index] != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int16_t scaleToInt16(float value, float scale) {
+  const long scaled = std::lround(value * scale);
+  if (scaled > std::numeric_limits<int16_t>::max()) {
+    return std::numeric_limits<int16_t>::max();
+  }
+  if (scaled < std::numeric_limits<int16_t>::min()) {
+    return std::numeric_limits<int16_t>::min();
+  }
+  return static_cast<int16_t>(scaled);
+}
+
+}  // namespace
+
+bool EspNowTransmitter::begin(const EspNowConfig& config) {
+  config_ = config;
+  ready_ = false;
+
+  if (!config_.enabled) {
+    status_ = "disabled until receiver MAC is configured";
+    return false;
+  }
+  if (isZeroMac(config_.peerMac)) {
+    status_ = "receiver MAC is all zeroes";
+    return false;
+  }
+  if (!WiFi.mode(WIFI_STA)) {
+    status_ = "failed to start Wi-Fi station mode";
+    return false;
+  }
+  WiFi.disconnect();
+
+  if (config_.channel != 0 &&
+      esp_wifi_set_channel(config_.channel, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+    status_ = "failed to select ESP-NOW channel";
+    return false;
+  }
+  if (esp_now_init() != ESP_OK) {
+    status_ = "esp_now_init failed";
+    return false;
+  }
+
+  esp_now_peer_info_t peer = {};
+  std::memcpy(peer.peer_addr, config_.peerMac, sizeof(peer.peer_addr));
+  peer.channel = config_.channel;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  if (esp_now_add_peer(&peer) != ESP_OK) {
+    status_ = "failed to add receiver peer";
+    return false;
+  }
+
+  ready_ = true;
+  status_ = "ready";
+  return true;
+}
+
+bool EspNowTransmitter::send(const ImuSample& sample) {
+  if (!ready_) {
+    return false;
+  }
+
+  const MotionPacketV1 packet =
+      makePacket(sample, config_.nodeId, nextSequence_++);
+  return esp_now_send(config_.peerMac,
+                      reinterpret_cast<const uint8_t*>(&packet),
+                      sizeof(packet)) == ESP_OK;
+}
+
+bool EspNowTransmitter::ready() const {
+  return ready_;
+}
+
+const char* EspNowTransmitter::status() const {
+  return status_;
+}
+
+MotionPacketV1 EspNowTransmitter::makePacket(const ImuSample& sample,
+                                             uint8_t nodeId,
+                                             uint32_t sequence) {
+  MotionPacketV1 packet = {};
+  packet.magic = kPacketMagic;
+  packet.version = kPacketVersion;
+  packet.nodeId = nodeId;
+  packet.sequence = sequence;
+  packet.timestampUs = sample.timestampUs;
+  packet.accelMilliG[0] = scaleToInt16(sample.accelXG, 1000.0f);
+  packet.accelMilliG[1] = scaleToInt16(sample.accelYG, 1000.0f);
+  packet.accelMilliG[2] = scaleToInt16(sample.accelZG, 1000.0f);
+  packet.gyroCentiDps[0] = scaleToInt16(sample.gyroXDps, 100.0f);
+  packet.gyroCentiDps[1] = scaleToInt16(sample.gyroYDps, 100.0f);
+  packet.gyroCentiDps[2] = scaleToInt16(sample.gyroZDps, 100.0f);
+  packet.temperatureCentiC = scaleToInt16(sample.temperatureC, 100.0f);
+  packet.flags = kFlagGyroCalibratedAndFiltered;
+  return packet;
+}
