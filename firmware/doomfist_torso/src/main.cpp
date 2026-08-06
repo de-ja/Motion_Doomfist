@@ -13,6 +13,7 @@ constexpr uint32_t kSamplePeriodUs = 500000;  // Human-readable 2 Hz output.
 Mpu9250 imu;
 uint32_t nextSampleTimeUs = 0;
 
+/// @brief Enumerates acknowledged seven-bit addresses on the torso I2C bus.
 void printI2cScan() {
   Serial.println("# Scanning I2C bus...");
   uint8_t deviceCount = 0;
@@ -30,6 +31,10 @@ void printI2cScan() {
   }
 }
 
+/// @brief Converts a supported WHO_AM_I value into diagnostic model text.
+///
+/// @param identity Raw identity register value.
+/// @return Static model name valid for program lifetime.
 const char* modelName(uint8_t identity) {
   if (identity == Mpu9250::kMpu6500WhoAmI) {
     return "MPU-6500-compatible";
@@ -40,6 +45,7 @@ const char* modelName(uint8_t identity) {
   return "unknown";
 }
 
+/// @brief Reports an unrecoverable sensor initialization failure and stops.
 [[noreturn]] void stopAfterInitializationFailure() {
   const uint8_t identity = imu.whoAmI();
   Serial.printf("# IMU initialization failed; WHO_AM_I = 0x%02X\n", identity);
@@ -52,6 +58,7 @@ const char* modelName(uint8_t identity) {
 
 }  // namespace
 
+/// @brief Initializes serial diagnostics, I2C, and the torso 6-DoF sensor.
 void setup() {
   Serial.begin(115200);
   delay(1200);  // Give native USB CDC time to appear after reset.
@@ -62,6 +69,8 @@ void setup() {
                 kI2cSdaPin, kI2cSclPin,
                 static_cast<unsigned long>(kI2cFrequencyHz));
 
+  // Explicit pins avoid relying on board-variant I2C defaults that differ
+  // across ESP32-C3 modules.
   Wire.begin(kI2cSdaPin, kI2cSclPin, kI2cFrequencyHz);
   Wire.setTimeOut(20);
   printI2cScan();
@@ -83,12 +92,17 @@ void setup() {
   nextSampleTimeUs = micros();
 }
 
+/// @brief Reads and prints one human-rate torso sample every 500 milliseconds.
 void loop() {
   const uint32_t nowUs = micros();
+  // Signed deadline comparison remains correct across micros() rollover as
+  // long as the scheduled interval stays below half the uint32_t range.
   if (static_cast<int32_t>(nowUs - nextSampleTimeUs) < 0) {
     return;
   }
 
+  // Advance from the prior deadline to avoid long-term drift caused by the
+  // execution time of I2C and Serial calls.
   nextSampleTimeUs += kSamplePeriodUs;
   if (static_cast<int32_t>(nowUs - nextSampleTimeUs) >= 0) {
     // Do not emit a burst of stale samples if serial output or I2C stalls.

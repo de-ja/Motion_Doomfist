@@ -37,6 +37,8 @@ Icm42688::Icm42688(SPIClass& spi, Icm42688Pins pins,
 bool Icm42688::begin() {
   pinMode(pins_.chipSelect, OUTPUT);
   digitalWrite(pins_.chipSelect, HIGH);
+  // Pass explicit pins because ESP32-C3 boards do not all route Arduino's
+  // default SPI signals to the pins used by this wearable harness.
   spi_->begin(pins_.sclk, pins_.miso, pins_.mosi, pins_.chipSelect);
 
   // Register accesses are valid 1 ms after power-up. Use a larger margin for
@@ -115,6 +117,9 @@ uint8_t Icm42688::identity() {
 }
 
 void Icm42688::beginTransfer() {
+  // SPISettings applies mode, bit order, and frequency atomically for this
+  // device, allowing the shared SPI object to support differently configured
+  // peripherals later.
   spi_->beginTransaction(spiSettings_);
   digitalWrite(pins_.chipSelect, LOW);
 }

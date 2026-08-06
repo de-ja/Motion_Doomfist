@@ -33,6 +33,7 @@ uint32_t lastSamplePrintMs = 0;
 uint32_t lastRadioStatsMs = 0;
 uint32_t previousAcceptedCount = 0;
 
+/// @brief Reports an unrecoverable IMU identity failure and stops sampling.
 [[noreturn]] void stopWithImuError() {
   Serial.printf("# ERROR: expected WHO_AM_I 0x47, received 0x%02X\n",
                 imu.identity());
@@ -43,6 +44,9 @@ uint32_t previousAcceptedCount = 0;
   }
 }
 
+/// @brief Prints one physical-unit IMU sample for low-rate health inspection.
+///
+/// @param sample Calibrated sample already offered to ESP-NOW.
 void printSample(const ImuSample& sample) {
   Serial.printf("%lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%.2f\n",
                 static_cast<unsigned long>(sample.timestampUs),
@@ -53,6 +57,7 @@ void printSample(const ImuSample& sample) {
 
 }  // namespace
 
+/// @brief Initializes the ICM-42688-P, gyro processing, and ESP-NOW sender.
 void setup() {
   Serial.begin(460800);
   delay(1200);
@@ -70,6 +75,8 @@ void setup() {
 
   Serial.println("# ICM-42688-P detected; WHO_AM_I = 0x47");
   Serial.println("# 200 Hz, accel +/-4 g, gyro +/-1000 dps, low-noise mode");
+  // Calibration blocks until stillness checks accept a bias estimate; radio
+  // traffic starts only after outgoing gyro fields are trustworthy.
   gyroProcessor.calibrate(imu, Serial);
 
   espNow.begin(kEspNowConfig);
@@ -83,8 +90,11 @@ void setup() {
       "calibrated_filtered_gz_dps,temperature_c");
 }
 
+/// @brief Samples at sensor data-ready rate and emits rate-limited diagnostics.
 void loop() {
   if (!imu.dataReady()) {
+    // Yield briefly instead of continuously occupying the ESP32-C3 core while
+    // waiting for the sensor's next 200 Hz output sample.
     delayMicroseconds(250);
     return;
   }
@@ -97,6 +107,8 @@ void loop() {
 
   gyroProcessor.process(sample);
   if (espNow.ready()) {
+    // Every fresh IMU sample is offered to the radio. Serial output below is a
+    // separate 10 Hz diagnostic view and must not gate transmission.
     espNow.send(sample);
   }
 

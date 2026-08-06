@@ -6,11 +6,13 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
+/// @brief Numerically stable online mean and sample-variance accumulator.
 struct RunningStats {
   size_t count = 0;
   float mean = 0.0f;
   float sumSquaredDifference = 0.0f;
 
+  /// @brief Incorporates one observation using Welford's online algorithm.
   void add(float value) {
     ++count;
     const float difference = value - mean;
@@ -19,6 +21,7 @@ struct RunningStats {
     sumSquaredDifference += difference * updatedDifference;
   }
 
+  /// @brief Returns sample standard deviation, or zero before two observations.
   float standardDeviation() const {
     if (count < 2) {
       return 0.0f;
@@ -78,9 +81,13 @@ void GyroProcessor::process(ImuSample& sample) {
   }
 
   if (!filterInitialized_) {
+    // Seed from the first corrected sample instead of ramping up from zero,
+    // which would create a false motion transient after calibration.
     filteredDps_ = corrected;
     filterInitialized_ = true;
   } else {
+    // Recompute alpha from the measured dt so moderate scheduling jitter does
+    // not shift the low-pass cutoff frequency.
     const float alpha =
         1.0f - std::exp(-2.0f * kPi * config_.filterCutoffHz * periodSeconds);
     filteredDps_.x += alpha * (corrected.x - filteredDps_.x);
@@ -111,6 +118,8 @@ bool GyroProcessor::collectCalibration(Icm42688& imu, Print& log,
       return false;
     }
     if (!imu.dataReady()) {
+      // A short yield preserves calibration timing without busy-spinning while
+      // the sensor waits for its next output-data-rate interval.
       delayMicroseconds(250);
       continue;
     }

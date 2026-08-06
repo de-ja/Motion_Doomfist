@@ -10,6 +10,7 @@
 
 namespace {
 
+/// @brief Checks whether a configured peer address was left uninitialized.
 bool isZeroMac(const uint8_t* mac) {
   for (size_t index = 0; index < 6; ++index) {
     if (mac[index] != 0) {
@@ -19,6 +20,11 @@ bool isZeroMac(const uint8_t* mac) {
   return true;
 }
 
+/// @brief Scales, rounds, and saturates a float for a signed wire field.
+///
+/// @param value Physical-unit input value.
+/// @param scale Wire-format units per physical unit.
+/// @return Saturated signed 16-bit representation.
 int16_t scaleToInt16(float value, float scale) {
   const long scaled = std::lround(value * scale);
   if (scaled > std::numeric_limits<int16_t>::max()) {
@@ -48,6 +54,8 @@ bool EspNowTransmitter::begin(const EspNowConfig& config) {
     status_ = "failed to start Wi-Fi station mode";
     return false;
   }
+  // ESP-NOW uses the station interface directly; an access-point association
+  // is unnecessary and could move the radio away from the configured channel.
   WiFi.disconnect();
 
   if (config_.channel != 0 &&
@@ -61,6 +69,8 @@ bool EspNowTransmitter::begin(const EspNowConfig& config) {
   }
 
   esp_now_peer_info_t peer = {};
+  // Copy configuration into Espressif-owned peer storage so the caller's
+  // EspNowConfig does not need to outlive begin().
   std::memcpy(peer.peer_addr, config_.peerMac, sizeof(peer.peer_addr));
   peer.channel = config_.channel;
   peer.ifidx = WIFI_IF_STA;
@@ -82,6 +92,8 @@ bool EspNowTransmitter::send(const ImuSample& sample) {
   ++sendAttempts_;
   const MotionPacketV1 packet =
       makePacket(sample, config_.nodeId, nextSequence_++);
+  // esp_now_send() copies/submits this stack packet before returning. ESP_OK
+  // means local acceptance, not application-level delivery at the receiver.
   const bool accepted =
       esp_now_send(config_.peerMac,
                    reinterpret_cast<const uint8_t*>(&packet),

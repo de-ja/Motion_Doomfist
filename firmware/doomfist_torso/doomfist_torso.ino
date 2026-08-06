@@ -19,6 +19,10 @@ const uint8_t ACCEL_CONFIG = 0x1C;
 const uint8_t ACCEL_CONFIG_2 = 0x1D;
 const uint8_t ACCEL_XOUT_H = 0x3B;
 
+/// @brief Writes one register to the fixed-address bring-up sensor.
+///
+/// @param registerAddress Register address from the MPU user bank.
+/// @param value Byte written to that register.
 void writeRegister(uint8_t registerAddress, uint8_t value) {
   Wire.beginTransmission(MPU9250_ADDRESS);
   Wire.write(registerAddress);
@@ -26,10 +30,18 @@ void writeRegister(uint8_t registerAddress, uint8_t value) {
   Wire.endTransmission();
 }
 
+/// @brief Reads consecutive sensor registers using an I2C repeated start.
+///
+/// @param startRegister First register address to read.
+/// @param[out] data Destination buffer.
+/// @param length Number of requested bytes.
+/// @return true when every requested byte is received.
 bool readRegisters(uint8_t startRegister, uint8_t* data, uint8_t length) {
   Wire.beginTransmission(MPU9250_ADDRESS);
   Wire.write(startRegister);
 
+  // `false` suppresses STOP so requestFrom() continues as one combined
+  // register-select/read transaction.
   if (Wire.endTransmission(false) != 0) {
     return false;
   }
@@ -45,21 +57,25 @@ bool readRegisters(uint8_t startRegister, uint8_t* data, uint8_t length) {
   return true;
 }
 
+/// @brief Reads one register, returning zero if the transaction fails.
 uint8_t readRegister(uint8_t registerAddress) {
   uint8_t value = 0;
   readRegisters(registerAddress, &value, 1);
   return value;
 }
 
+/// @brief Combines big-endian sensor bytes into a signed value.
 int16_t combineBytes(uint8_t highByte, uint8_t lowByte) {
   return static_cast<int16_t>((static_cast<uint16_t>(highByte) << 8) |
                               lowByte);
 }
 
+/// @brief Initializes the Arduino IDE reference sketch and 6-DoF sensor.
 void setup() {
   Serial.begin(115200);
   delay(1200);
 
+  // Use explicit ESP32-C3 pins rather than board-dependent Wire defaults.
   Wire.begin(SDA_PIN, SCL_PIN, 400000);
   Wire.setTimeOut(20);
 
@@ -99,6 +115,7 @@ void setup() {
       "torso_gx_dps,torso_gy_dps,torso_gz_dps,temperature_c");
 }
 
+/// @brief Reads and prints the complete 6-DoF register block at 2 Hz.
 void loop() {
   uint8_t bytes[14];
   if (!readRegisters(ACCEL_XOUT_H, bytes, sizeof(bytes))) {
@@ -107,6 +124,8 @@ void loop() {
     return;
   }
 
+  // The 14-byte burst preserves temporal alignment among acceleration,
+  // temperature, and angular-rate channels.
   const int16_t rawAccelX = combineBytes(bytes[0], bytes[1]);
   const int16_t rawAccelY = combineBytes(bytes[2], bytes[3]);
   const int16_t rawAccelZ = combineBytes(bytes[4], bytes[5]);

@@ -17,6 +17,11 @@ constexpr float kGyroCountsPerDps = 131.0F;  // +/- 250 degrees/s range.
 constexpr float kTemperatureCountsPerC = 333.87F;
 constexpr float kTemperatureOffsetC = 21.0F;
 
+/// @brief Combines sensor-order bytes into one signed sample value.
+///
+/// @param highByte Most-significant byte read first from the MPU register map.
+/// @param lowByte Least-significant byte.
+/// @return Signed two's-complement measurement.
 int16_t combineBytes(uint8_t highByte, uint8_t lowByte) {
   const uint16_t value =
       (static_cast<uint16_t>(highByte) << 8U) | lowByte;
@@ -26,6 +31,8 @@ int16_t combineBytes(uint8_t highByte, uint8_t lowByte) {
 }  // namespace
 
 bool Mpu9250::begin(TwoWire& wire, uint8_t address) {
+  // Store a pointer to the caller-owned bus rather than copying TwoWire, which
+  // represents one shared hardware I2C controller.
   wire_ = &wire;
   address_ = address;
 
@@ -136,6 +143,8 @@ bool Mpu9250::readRegisters(uint8_t startRegister, uint8_t* destination,
 
   wire_->beginTransmission(address_);
   wire_->write(startRegister);
+  // A repeated start keeps ownership of the bus between selecting the first
+  // register and requesting its data bytes.
   if (wire_->endTransmission(false) != 0) {
     return false;
   }
@@ -143,6 +152,8 @@ bool Mpu9250::readRegisters(uint8_t startRegister, uint8_t* destination,
   const size_t received = wire_->requestFrom(
       static_cast<uint8_t>(address_), length, static_cast<bool>(true));
   if (received != length) {
+    // Drain a short response so stale bytes cannot contaminate the next I2C
+    // transaction after an interrupted read.
     while (wire_->available() > 0) {
       wire_->read();
     }

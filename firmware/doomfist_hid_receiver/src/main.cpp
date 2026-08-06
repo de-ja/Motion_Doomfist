@@ -26,14 +26,15 @@ constexpr Stm32UartConfig kStm32UartConfig = {
     921600,  // Final target baud rate
 };
 
+/// @brief Queue-owned copy of one ESP-NOW receive callback payload.
 struct ReceivedMotionFrame {
   uint8_t sourceMac[6];
   MotionPacketV1 packet;
-  // Timestamp as close as possible to radio delivery. This lets the main loop
-  // measure arrival jitter separately from time spent waiting in the queue.
+  /// Timestamp captured near radio delivery so queue delay remains measurable.
   uint32_t receivedAtUs;
 };
 
+/// @brief Cumulative and per-report health counters for one wearable node.
 struct NodeStats {
   bool inUse = false;
   bool hasSequence = false;
@@ -67,6 +68,11 @@ NodeStats nodeStats[kTrackedNodeCount];
 Stm32UartBridge stm32Bridge(kStm32UartConfig);
 uint32_t lastStatsPrintMs = 0;
 
+/// @brief Copies a valid-length radio payload into the main-loop queue.
+///
+/// @param sourceMac Station MAC of the transmitting wearable node.
+/// @param data ESP-NOW-owned payload buffer, valid only during this callback.
+/// @param dataLength Number of bytes available in `data`.
 void onEspNowReceive(const uint8_t* sourceMac, const uint8_t* data,
                      int dataLength) {
   if (dataLength != static_cast<int>(sizeof(MotionPacketV1))) {
@@ -76,6 +82,8 @@ void onEspNowReceive(const uint8_t* sourceMac, const uint8_t* data,
 
   ReceivedMotionFrame frame = {};
   frame.receivedAtUs = micros();
+  // Copy both buffers because ESP-NOW owns their storage and may reuse it as
+  // soon as this callback returns.
   std::memcpy(frame.sourceMac, sourceMac, sizeof(frame.sourceMac));
   std::memcpy(&frame.packet, data, sizeof(frame.packet));
   // Never block Espressif's Wi-Fi task. A full queue is counted as a drop so
@@ -85,6 +93,10 @@ void onEspNowReceive(const uint8_t* sourceMac, const uint8_t* data,
   }
 }
 
+/// @brief Reports a fatal initialization error and leaves the radio inactive.
+///
+/// @param message Human-readable operation that failed.
+/// @param error Espressif error code returned by that operation.
 [[noreturn]] void stopWithError(const char* message, esp_err_t error) {
   Serial.printf("# ERROR: %s (esp_err=%d)\n", message,
                 static_cast<int>(error));
@@ -93,11 +105,21 @@ void onEspNowReceive(const uint8_t* sourceMac, const uint8_t* data,
   }
 }
 
+/// @brief Formats a six-byte MAC address for serial diagnostics.
+///
+/// @param mac Six-byte binary MAC address.
+/// @param[out] output Destination for the null-terminated text.
+/// @param outputSize Capacity of `output`, including its terminator.
 void formatMac(const uint8_t* mac, char* output, size_t outputSize) {
   snprintf(output, outputSize, "%02X:%02X:%02X:%02X:%02X:%02X", mac[0],
            mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
+/// @brief Finds an existing node record or claims an unused statistics slot.
+///
+/// @param nodeId Protocol-level node identity.
+/// @param sourceMac Current radio MAC associated with the node.
+/// @return Node statistics storage, or `nullptr` when all slots are occupied.
 NodeStats* findOrCreateNode(uint8_t nodeId, const uint8_t* sourceMac) {
   for (NodeStats& stats : nodeStats) {
     if (stats.inUse && stats.nodeId == nodeId) {
@@ -116,6 +138,10 @@ NodeStats* findOrCreateNode(uint8_t nodeId, const uint8_t* sourceMac) {
   return nullptr;
 }
 
+/// @brief Updates loss, duplicate, and ordering counters for one packet.
+///
+/// @param[in,out] stats Node record to update.
+/// @param sequence Sender sequence number from the received packet.
 void updateSequenceStats(NodeStats& stats, uint32_t sequence) {
   ++stats.receivedTotal;
   ++stats.receivedThisInterval;
@@ -126,6 +152,8 @@ void updateSequenceStats(NodeStats& stats, uint32_t sequence) {
     return;
   }
 
+  // Modular subtraction handles uint32_t sequence rollover. A distance in the
+  // upper half of the range is treated as an older, out-of-order packet.
   const uint32_t forwardDistance = sequence - stats.lastSequence;
   if (forwardDistance == 0) {
     ++stats.duplicateTotal;
@@ -139,6 +167,11 @@ void updateSequenceStats(NodeStats& stats, uint32_t sequence) {
   }
 }
 
+/// @brief Accumulates packet-spacing jitter and callback-to-loop queue delay.
+///
+/// @param[in,out] stats Node record to update.
+/// @param arrivalUs Timestamp captured in the ESP-NOW callback.
+/// @param processingUs Timestamp captured when the main loop handles the frame.
 void updateTimingStats(NodeStats& stats, uint32_t arrivalUs,
                        uint32_t processingUs) {
   if (stats.hasArrivalTimestamp) {
@@ -167,6 +200,10 @@ void updateTimingStats(NodeStats& stats, uint32_t arrivalUs,
   }
 }
 
+/// @brief Clears timing aggregates after emitting one reporting window.
+///
+/// @param[in,out] stats Node record whose cumulative identity/loss state stays
+/// intact while interval-only timing fields are reset.
 void resetTimingWindow(NodeStats& stats) {
   stats.intervalSampleCount = 0;
   stats.intervalSumUs = 0;
@@ -178,6 +215,9 @@ void resetTimingWindow(NodeStats& stats) {
   stats.queueDelayMaxUs = 0;
 }
 
+/// @brief Validates, accounts for, and offers one queued packet to the bridge.
+///
+/// @param frame Queue-owned radio frame copied by the receive callback.
 void processFrame(const ReceivedMotionFrame& frame) {
   if (!isValidMotionPacket(frame.packet)) {
     ++invalidProtocolPackets;
@@ -191,9 +231,14 @@ void processFrame(const ReceivedMotionFrame& frame) {
   }
   updateSequenceStats(*stats, frame.packet.sequence);
   updateTimingStats(*stats, frame.receivedAtUs, micros());
+  // The bridge currently counts offers only; this call becomes the sole UART
+  // handoff point once framed transport is enabled.
   stm32Bridge.forward(frame.packet);
 }
 
+/// @brief Prints receiver-wide and per-node health for one time window.
+///
+/// @param reportElapsedMs Actual window duration used to normalize packet rate.
 void printStats(uint32_t reportElapsedMs) {
   Serial.printf(
       "# RECEIVER queue_drops=%lu invalid_lengths=%lu invalid_protocol=%lu "
@@ -265,6 +310,7 @@ void printStats(uint32_t reportElapsedMs) {
 
 }  // namespace
 
+/// @brief Initializes serial diagnostics, ESP-NOW reception, and bridge state.
 void setup() {
   Serial.begin(460800);
   delay(1200);
@@ -279,6 +325,8 @@ void setup() {
   if (!WiFi.mode(WIFI_STA)) {
     stopWithError("could not start Wi-Fi station mode", ESP_FAIL);
   }
+  // ESP-NOW needs the station interface but not an infrastructure Wi-Fi
+  // association, so explicitly leave any remembered access point.
   WiFi.disconnect();
   const esp_err_t channelResult =
       esp_wifi_set_channel(kDoomfistEspNowChannel, WIFI_SECOND_CHAN_NONE);
@@ -290,6 +338,8 @@ void setup() {
   if (initResult != ESP_OK) {
     stopWithError("esp_now_init failed", initResult);
   }
+  // Espressif invokes this callback in its Wi-Fi task; the callback therefore
+  // copies and queues data instead of parsing or printing it directly.
   const esp_err_t callbackResult = esp_now_register_recv_cb(onEspNowReceive);
   if (callbackResult != ESP_OK) {
     stopWithError("could not register receive callback", callbackResult);
@@ -308,6 +358,7 @@ void setup() {
   lastStatsPrintMs = millis();
 }
 
+/// @brief Drains queued frames and emits low-rate link-health summaries.
 void loop() {
   ReceivedMotionFrame frame;
   while (xQueueReceive(receiveQueue, &frame, 0) == pdTRUE) {
